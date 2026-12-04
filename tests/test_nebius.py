@@ -145,7 +145,7 @@ def _instance(platform, preset, state, preemptible=True):
     return Instance(metadata=ResourceMetadata(id="i"), spec=spec, status=InstanceStatus(state=state))
 
 
-def test_preemptible_gpus_count_only_running_preemptible_vms():
+def test_running_gpus_count_running_vms_split_by_preemptible():
     n = Nebius()
     n.instances = MagicMock()
     running = InstanceStatus.InstanceState.RUNNING
@@ -158,7 +158,8 @@ def test_preemptible_gpus_count_only_running_preemptible_vms():
     ])
     presets = {"gpu-h100-sxm": {"1gpu-16vcpu-200gb": 1, "8gpu-128vcpu-1600gb": 8}}
 
-    assert n.get_preemptible_gpus("project-1", presets) == {"gpu-h100-sxm": 9}
+    assert n.get_running_gpus("project-1", presets) == {
+        ("gpu-h100-sxm", True): 9, ("gpu-h100-sxm", False): 1}
 
 
 def test_on_demand_prices_are_per_gpu_of_the_smallest_preset():
@@ -193,7 +194,8 @@ def test_fill_price_metrics_prices_each_region_once(enabled):
     ])
     n.get_gpu_presets = MagicMock(return_value={
         "gpu-h100-sxm": {"1gpu-16vcpu-200gb": 1}, "gpu-h200-sxm": {"1gpu-16vcpu-200gb": 1}})
-    n.get_preemptible_gpus = MagicMock(side_effect=[{"gpu-h100-sxm": 2}, {}, {}])
+    n.get_running_gpus = MagicMock(side_effect=[
+        {("gpu-h100-sxm", True): 2, ("gpu-h100-sxm", False): 3}, {}, {("gpu-h200-sxm", False): 1}])
     n.get_on_demand_prices = MagicMock(side_effect=lambda project, presets, platforms: {
         p: {"gpu-h100-sxm": 4.5, "gpu-h200-sxm": 5.4}[p] for p in platforms})
 
@@ -205,6 +207,12 @@ def test_fill_price_metrics_prices_each_region_once(enabled):
     assert _value("nebius_gpu_spot_price_per_hour", **labels) == 4.6
     assert _value("nebius_gpu_on_demand_price_per_hour", **labels) == 4.5
     assert _value("nebius_preemptible_gpus", nebius_project="default-project", **labels) == 2
+    assert _value("nebius_running_gpus", nebius_project="default-project", preemptible="true", **labels) == 2
+    assert _value("nebius_running_gpus", nebius_project="default-project", preemptible="false", **labels) == 3
+    # on-demand only: no preemptible series, a running one
+    us = dict(region="us-central1", platform="gpu-h200-sxm", nebius_project="default-us-central1")
+    assert _value("nebius_preemptible_gpus", **us) is None
+    assert _value("nebius_running_gpus", preemptible="false", **us) == 1
 
 
 def test_fill_price_metrics_skips_an_unreadable_project(enabled):
@@ -216,7 +224,7 @@ def test_fill_price_metrics_skips_an_unreadable_project(enabled):
         ("project-n", "default-project", "eu-north1"),
     ])
     n.get_gpu_presets = MagicMock(return_value={"gpu-h200-sxm": {"1gpu-16vcpu-200gb": 1}})
-    n.get_preemptible_gpus = MagicMock(side_effect=[PermissionError("permission denied"), {"gpu-h200-sxm": 1}])
+    n.get_running_gpus = MagicMock(side_effect=[PermissionError("permission denied"), {("gpu-h200-sxm", True): 1}])
     n.get_on_demand_prices = MagicMock(return_value={"gpu-h200-sxm": 5.4})
 
     n.fill_price_metrics()

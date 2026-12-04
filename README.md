@@ -28,7 +28,7 @@ Configuration is made through environment variables:
 | NEBIUS_CREDENTIALS | Nebius service account credentials JSON (see [Nebius](#nebius)) |   None |
 | NEBIUS_TENANT_ID | Nebius tenant (`tenant-…`) whose projects are scanned |   None |
 | NEBIUS_CONTRACT_ID | Nebius contract (`contract-…`) the billing export is made for |   None |
-| NEBIUS_PRICES_QUERY_PERIOD | Period to update Nebius GPU prices and running preemptible GPUs |   300 |
+| NEBIUS_PRICES_QUERY_PERIOD | Period to update Nebius GPU prices and running GPUs |   300 |
 | NEBIUS_COSTS_QUERY_PERIOD | Period to update Nebius costs |   3600 |
 
 `SAVINGS_QUERY_PERIOD` is deliberately separate. Cost Explorer bills $0.01 per request and refreshes its data roughly once a day, so a 30-minute loop buys no freshness and costs real money — five calls on a 1800s period run to about $70/month on their own.
@@ -180,6 +180,7 @@ The contract ID is in the console: Billing → Payments → Billing details, Pay
 | `nebius_gpu_spot_price_per_hour` | `region`, `platform` | `billing.v1alpha1.SpotPriceService/List` — every spot market, one call |
 | `nebius_gpu_on_demand_price_per_hour` | `region`, `platform` | `billing.v1.CalculatorService/EstimateBatch` on the smallest preset ÷ its GPUs, only for platforms with a spot market, once per region |
 | `nebius_preemptible_gpus` | `region`, `platform`, `nebius_project` | running preemptible VMs × GPUs of their preset, from `compute.v1.InstanceService/List` in every project of the tenant |
+| `nebius_running_gpus` | `region`, `platform`, `nebius_project`, `preemptible` (`true`/`false`) | the same count for every running VM, regular ones included; `sum(nebius_running_gpus)` is the number of GPUs being paid for right now |
 
 Both prices are USD per GPU-hour. Spot markets exist only for platforms billed as
 one bundled SKU per GPU (H100, H200, B200, B300, RTX PRO 6000), so preset price ÷ GPU
