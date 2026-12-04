@@ -63,6 +63,10 @@ class Nebius:
         "nebius_preemptible_gpus",
         "GPUs of running preemptible VMs",
         ["region", "platform", "nebius_project"])
+    nebius_running_gpus = Gauge(
+        "nebius_running_gpus",
+        "GPUs of running VMs, preemptible and regular",
+        ["region", "platform", "nebius_project", "preemptible"])
 
     nebius_today_costs = Gauge(
         "nebius_today_costs", "Today (UTC, so far) costs from Nebius, USD", COST_LABELS)
@@ -101,7 +105,7 @@ class Nebius:
         self.projects = ProjectServiceClient(sdk)
 
     # ----------------------------------------------------------------------
-    # Prices and running preemptible GPUs
+    # Prices and running GPUs
     # ----------------------------------------------------------------------
 
     def get_spot_prices(self):
@@ -168,22 +172,20 @@ class Nebius:
             for platform, gpus, cost in zip(platforms, gpu_counts, resp.resource_costs)
         }
 
-    def get_preemptible_gpus(self, project_id, presets):
-        """{platform: GPUs} of running preemptible VMs in a project."""
+    def get_running_gpus(self, project_id, presets):
+        """{(platform, preemptible): GPUs} of running VMs in a project."""
         from nebius.api.nebius.compute.v1 import InstanceStatus, ListInstancesRequest
 
         gpus = defaultdict(int)
         for i in _paginate(self.instances.list, ListInstancesRequest, parent_id=project_id):
-            # `spec.preemptible` is an empty message when unset, and empty messages are
-            # truthy — presence has to be checked explicitly.
-            if not i.spec.check_presence("preemptible"):
-                continue
             if i.status.state != InstanceStatus.InstanceState.RUNNING:
                 continue
             platform = i.spec.resources.platform
             count = presets.get(platform, {}).get(i.spec.resources.preset, 0)
             if count:
-                gpus[platform] += count
+                # `spec.preemptible` is an empty message when unset, and empty messages
+                # are truthy — presence has to be checked explicitly.
+                gpus[(platform, i.spec.check_presence("preemptible"))] += count
         return dict(gpus)
 
     def fill_price_metrics(self):
@@ -198,7 +200,7 @@ class Nebius:
             # metrics of all the others.
             try:
                 presets = self.get_gpu_presets(project_id)
-                project_running = self.get_preemptible_gpus(project_id, presets)
+                project_running = self.get_running_gpus(project_id, presets)
                 # a region may hold several projects; prices are per region, so one is enough
                 wanted = {pl for (r, pl) in spot if r == region and pl in presets}
                 wanted -= {pl for (r, pl) in on_demand if r == region}
@@ -208,8 +210,8 @@ class Nebius:
                 scraped[(region, project_name)] = 0
                 continue
             scraped[(region, project_name)] = 1
-            for platform, count in project_running.items():
-                running[(region, platform, project_name)] = count
+            for (platform, preemptible), count in project_running.items():
+                running[(region, platform, project_name, preemptible)] = count
             for platform, price in project_on_demand.items():
                 on_demand[(region, platform)] = price
 
@@ -220,8 +222,12 @@ class Nebius:
         for (region, platform), price in on_demand.items():
             self.nebius_gpu_on_demand_price_per_hour.labels(region, platform).set(price)
         self.nebius_preemptible_gpus.clear()
-        for (region, platform, project), count in running.items():
-            self.nebius_preemptible_gpus.labels(region, platform, project).set(count)
+        self.nebius_running_gpus.clear()
+        for (region, platform, project, preemptible), count in running.items():
+            if preemptible:
+                self.nebius_preemptible_gpus.labels(region, platform, project).set(count)
+            self.nebius_running_gpus.labels(
+                region, platform, project, "true" if preemptible else "false").set(count)
         self.nebius_project_scrape_success.clear()
         for (region, project), ok in scraped.items():
             self.nebius_project_scrape_success.labels(region, project).set(ok)
